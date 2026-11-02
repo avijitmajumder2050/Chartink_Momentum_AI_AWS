@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { label: "Voucher Campaigns", to: "/admin/campaigns" },
   { label: "Scanner Campaign", to: "/admin/scanner-campaign" },
   { label: "Quantile Orders", to: "/admin/quantile-orders" },
+  { label: "Momentum Trading", to: "/admin/momentum" },
   { label: "IPO Data", to: "/markets/ipo-hub" },
   { label: "Courses", to: "/education" },
 ];

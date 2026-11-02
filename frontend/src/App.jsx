@@ -24,6 +24,7 @@ import AdminCampaigns from "./pages/admin/AdminCampaigns";
 import AdminUsers from "./pages/admin/AdminUsers";
 import AdminScannerCampaign from "./pages/admin/AdminScannerCampaign";
 import AdminQuantileOrders from "./pages/admin/AdminQuantileOrders";
+import AdminMomentum from "./pages/admin/AdminMomentum";
 import Education from "./pages/Education";
 import Pricing from "./pages/Pricing";
 import Vision from "./pages/Vision";
@@ -136,6 +137,7 @@ export default function App() {
           <Route path="campaigns" element={<AdminCampaigns />} />
           <Route path="scanner-campaign" element={<AdminScannerCampaign />} />
           <Route path="quantile-orders" element={<AdminQuantileOrders />} />
+          <Route path="momentum" element={<AdminMomentum />} />
         </Route>
 
         <Route path="/education" element={<Education />} />
