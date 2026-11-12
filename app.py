@@ -29,6 +29,7 @@ import dhan_ema_breakout as dhan_ema_mod
 import first_minute_movers as first_minute_mod
 import pivot_pullback_scanner as pivot_pullback_mod
 import opening_base_scanner as opening_base_mod
+import ema200_zone_scanner as ema200_zone_mod
 import mock_data
 from connectors import ai_verdict, auth_verify, cache, campaign_ai, campaign_connector, chart_connector, cognito_connector, dhan_connector, fcm_connector, fundamentals_connector, ipo_connector, marketsmith_connector, mutual_funds_connector, news_connector, order_intent_connector, razorpay_connector, results_scanner, secrets, sector_connector, stock_screener_ai, subscription_connector
 from connectors.format_utils import pct_str
@@ -512,6 +513,52 @@ def _opening_base_payload(df, summary):
     }
 
 
+_ema200_history_load = {"thread": None}
+
+
+def run_ema200_zone():
+    """~2 years of daily candles for ~130 stocks take ~70s from Dhan, past
+    CloudFront's 60s limit, so the history loads once a day in the
+    background; after that a run only adds today's live quote - seconds."""
+    if not ema200_zone_mod.history_ready():
+        thread = _ema200_history_load["thread"]
+        if thread is None or not thread.is_alive():
+            thread = threading.Thread(target=ema200_zone_mod.load_history, daemon=True, name="ema200-history")
+            _ema200_history_load["thread"] = thread
+            thread.start()
+        raise RuntimeError("Loading 2 years of daily candles in the background (about 70 seconds) - click Run Scan again in 2 minutes.")
+    df, summary = ema200_zone_mod.get_ema200_zone_matches()
+    if df.empty:
+        raise RuntimeError(f"No stock within {ema200_zone_mod.NEAR_PCT}% of its EMA200 among {summary['universe']} strong stocks")
+    zones = summary["zones"]
+    return {
+        "stats": [
+            _stat("Strong Stocks", summary["universe"]),
+            _stat("Near EMA200", len(df)),
+            _stat("EMA200 Up", zones.get("EMA200 Up", 0)),
+            _stat("EMA200 Hold", zones.get("EMA200 Hold", 0)),
+            _stat("EMA200 Down", zones.get("EMA200 Down", 0)),
+        ],
+        "columns": [
+            _col("Stock Name", "Stock", "symbol"),
+            _col("Zone", "Zone"),
+            _col("Position", "Price vs EMA"),
+            _col("Price", "Price", "num"),
+            _col("EMA200", "EMA200", "num"),
+            _col("Dist %", "Dist %", "pct"),
+            _col("EMA200 Slope %", f"EMA200 Slope ({ema200_zone_mod.SLOPE_LOOKBACK}D) %", "pct"),
+            _col("Closes Above", f"Closes Above EMA ({ema200_zone_mod.SLOPE_LOOKBACK}D)", "num"),
+            _col("Touched Today", "Touched Today", "bool"),
+            _col("EPS Strength", "EPS Str", "num"),
+            _col("Price Strength", "Price Str", "num"),
+            _col("RS Rating", "RS", "num"),
+            _col("Market Cap", "Market Cap", "num"),
+            _col("Setup_Case", "Setup"),
+        ],
+        "rows": df.astype(object).where(df.notna(), None).to_dict(orient="records"),
+    }
+
+
 SCANNERS = {
     "stoch": {
         "name": "Stochastic Crossover",
@@ -576,6 +623,17 @@ SCANNERS = {
             "trailing 0.5R - alerts only, no auto-order"
         ),
         "run": run_opening_base,
+    },
+    "ema200_zone": {
+        "name": "Near EMA200 (Up / Down / Hold)",
+        "description": (
+            "mapping.csv stocks with EPS Strength >= 80 and Price Strength "
+            ">= 80 whose price is within 3% of the 200-day EMA, tagged by "
+            "the EMA's 20-day slope: Up (rising >= 1%), Down (falling >= "
+            "1%) or Hold (flat - range-bound around the 200 EMA). Sorted "
+            "nearest first"
+        ),
+        "run": run_ema200_zone,
     },
 }
 
