@@ -2027,14 +2027,15 @@ def api_admin_order_control():
 @role_required("admin")
 def api_admin_set_order_control():
     data = request.get_json(silent=True) or {}
-    if not isinstance(data.get("skip"), bool):
-        return jsonify({"error": "Send {\"skip\": true|false}."}), 400
+    source = data.get("source")
+    if source not in order_control_connector.SOURCES or not isinstance(data.get("skip"), bool):
+        return jsonify({"error": "Send {\"source\": \"quantile\"|\"nifty\", \"skip\": true|false}."}), 400
     try:
-        status = order_control_connector.set_manual(data["skip"], _current_user()["email"])
+        status = order_control_connector.set_manual(source, data["skip"], _current_user()["email"])
     except Exception as exc:
         app.logger.exception("order-control write failed")
         return jsonify({"error": f"Couldn't save the skip-orders flag: {exc}"}), 502
-    print(f"[order-control] skip-orders toggle {'ON' if data['skip'] else 'OFF'} for {status['date']}", file=sys.stderr)
+    print(f"[order-control] {source} skip toggle {'ON' if data['skip'] else 'OFF'} for {status['date']}", file=sys.stderr)
     return jsonify(status)
 
 
@@ -3324,7 +3325,7 @@ def _order_skip_reason():
     1st trade touches 2R) — or None. Read failures don't block an order:
     trading-bot-algo checks the same flag again before placing it."""
     try:
-        return order_control_connector.get_status()["reason"]
+        return order_control_connector.skip_reason("quantile")
     except Exception as exc:
         print(f"[order-control] couldn't read skip flag: {exc}", file=sys.stderr)
         return None
