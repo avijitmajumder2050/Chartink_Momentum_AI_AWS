@@ -31,7 +31,7 @@ import pivot_pullback_scanner as pivot_pullback_mod
 import opening_base_scanner as opening_base_mod
 import ema200_zone_scanner as ema200_zone_mod
 import mock_data
-from connectors import ai_verdict, auth_verify, cache, campaign_ai, campaign_connector, chart_connector, cognito_connector, dhan_connector, fcm_connector, fundamentals_connector, ipo_connector, marketsmith_connector, mutual_funds_connector, news_connector, order_intent_connector, razorpay_connector, results_scanner, secrets, sector_connector, stock_screener_ai, subscription_connector
+from connectors import ai_verdict, auth_verify, cache, campaign_ai, campaign_connector, chart_connector, cognito_connector, dhan_connector, fcm_connector, fundamentals_connector, ipo_connector, marketsmith_connector, mutual_funds_connector, news_connector, order_control_connector, order_intent_connector, razorpay_connector, results_scanner, secrets, sector_connector, stock_screener_ai, subscription_connector
 from connectors.format_utils import pct_str
 
 app = Flask(__name__)
@@ -1974,7 +1974,7 @@ def _quantile_order_row(intent, dhan_orders, trades_for_date):
         "exit_price": None,
         "exit_time": None,
         "close_reason": _OUTCOME_REASONS.get(intent.get("outcome")),
-        "state": {"pending": "queued", "claimed": "placing", "live_filled": "active", "failed": "failed", "paper_filled": "paper"}.get(status, "closed" if status == "closed" else "unknown"),
+        "state": {"pending": "queued", "claimed": "placing", "live_filled": "active", "failed": "failed", "paper_filled": "paper", "skipped": "skipped"}.get(status, "closed" if status == "closed" else "unknown"),
         "dhan_status": None,
         "error": None,
     }
@@ -2009,6 +2009,33 @@ def _quantile_order_pnl(row):
     if row["side"] == "SELL":
         per_share = -per_share
     return round(per_share * row["qty"], 2)
+
+
+@app.get("/api/admin/order-control")
+@role_required("admin")
+def api_admin_order_control():
+    """Today's skip-orders state (resets itself each day - see
+    order_control_connector)."""
+    try:
+        return jsonify(order_control_connector.get_status())
+    except Exception as exc:
+        app.logger.exception("order-control read failed")
+        return jsonify({"error": f"Couldn't read the skip-orders flag: {exc}"}), 502
+
+
+@app.post("/api/admin/order-control")
+@role_required("admin")
+def api_admin_set_order_control():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("skip"), bool):
+        return jsonify({"error": "Send {\"skip\": true|false}."}), 400
+    try:
+        status = order_control_connector.set_manual(data["skip"], _current_user()["email"])
+    except Exception as exc:
+        app.logger.exception("order-control write failed")
+        return jsonify({"error": f"Couldn't save the skip-orders flag: {exc}"}), 502
+    print(f"[order-control] skip-orders toggle {'ON' if data['skip'] else 'OFF'} for {status['date']}", file=sys.stderr)
+    return jsonify(status)
 
 
 @app.get("/api/admin/quantile-orders")
@@ -3291,6 +3318,29 @@ def _day_trade_status(date_str):
     return "placed", taken
 
 
+def _order_skip_reason():
+    """Why today's auto-order should be skipped — the admin's skip-orders
+    toggle, or the 1:2 rule (trading-bot-algo records it once the day's
+    1st trade touches 2R) — or None. Read failures don't block an order:
+    trading-bot-algo checks the same flag again before placing it."""
+    try:
+        return order_control_connector.get_status()["reason"]
+    except Exception as exc:
+        print(f"[order-control] couldn't read skip flag: {exc}", file=sys.stderr)
+        return None
+
+
+def _settle_day_trade_without_order(date_str, entry_id):
+    """Orders are skipped: the alert went out, so this still is today's
+    one trade - mark it placed now instead of waiting out the no-intent
+    grace period."""
+    with _day_trade_lock:
+        taken = _day_trade["taken"] if _day_trade["date"] == date_str else None
+        if taken and taken.get("entry_id") == entry_id:
+            taken["placed"] = True
+            _save_day_trade(date_str)
+
+
 def _release_day_trade(date_str, taken):
     """Frees today's trade if `taken` still holds it. True if this call
     released it (so the failure is handled once, whichever bot saw it)."""
@@ -3426,7 +3476,11 @@ def _breakout_watch_once():
     except Exception as exc:
         print(f"[breakout-watch] notify failed for {entry['symbol']}: {exc}", file=sys.stderr)
 
-    if AUTO_ORDER_ON_BREAKOUT_ENABLED:
+    skip_reason = _order_skip_reason() if AUTO_ORDER_ON_BREAKOUT_ENABLED else None
+    if skip_reason:
+        print(f"[breakout-watch] auto-order SKIPPED for {entry['symbol']}: {skip_reason}", file=sys.stderr)
+        _settle_day_trade_without_order(today_str, entry["id"])
+    elif AUTO_ORDER_ON_BREAKOUT_ENABLED:
         try:
             resolved, _unresolved = dhan_connector.resolve_security_ids([entry["symbol"]])
             security_id = resolved.get(entry["symbol"])
@@ -3738,7 +3792,11 @@ def _pivot_take_trade(armed, price, when):
             [symbol],
         )
 
-    if PIVOT_AUTO_ORDER_ENABLED:
+    skip_reason = _order_skip_reason() if PIVOT_AUTO_ORDER_ENABLED else None
+    if skip_reason:
+        print(f"[pivot-watch] auto-order SKIPPED for {symbol}: {skip_reason}", file=sys.stderr)
+        _settle_day_trade_without_order(state["date"], entry_id)
+    elif PIVOT_AUTO_ORDER_ENABLED:
         try:
             intent = order_intent_connector.create_intent(
                 entry_id=entry_id, symbol=symbol, security_id=armed["security_id"],

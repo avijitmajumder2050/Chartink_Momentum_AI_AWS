@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../../api/client";
+import OrderSkipToggle from "./OrderSkipToggle";
 
 // Dhan super orders placed by trading-bot-algo from Quantile breakout
 // winners — GET /api/admin/quantile-orders (app.py) merges each
@@ -18,6 +19,7 @@ const STATE_STYLE = {
   cancelled: { label: "Cancelled", color: "#E0473F", background: "#FCEBEA" },
   expired: { label: "Expired", color: "#E0473F", background: "#FCEBEA" },
   failed: { label: "Failed", color: "#E0473F", background: "#FCEBEA" },
+  skipped: { label: "Skipped", color: "#B98A2E", background: "#FBF2E1" },
   no_result: { label: "No result", color: "#B98A2E", background: "#FBF2E1" },
 };
 const DEFAULT_STATE_STYLE = { label: "Unknown", color: "#5B6270", background: "#F0F1F4" };
@@ -172,6 +174,8 @@ export default function AdminQuantileOrders() {
           ))}
         </div>
       </div>
+
+      <OrderSkipToggle />
 
       {data.dhan_error && (
         <div style={{ background: "#FCEBEA", color: "#E0473F", borderRadius: 10, padding: "10px 14px", fontSize: 13, marginBottom: 16 }}>
